@@ -1,101 +1,119 @@
 <div align="center">
 
 <img src="https://img.shields.io/badge/YOLOv8-Object%20Detection-blueviolet?style=for-the-badge&logo=python" />
-<img src="https://img.shields.io/badge/React-Frontend-61DAFB?style=for-the-badge&logo=react" />
+<img src="https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react" />
 <img src="https://img.shields.io/badge/FastAPI-Python%20Backend-009688?style=for-the-badge&logo=fastapi" />
 <img src="https://img.shields.io/badge/Node.js-Signal%20Engine-339933?style=for-the-badge&logo=node.js" />
 <img src="https://img.shields.io/badge/Socket.io-Real--Time-black?style=for-the-badge&logo=socket.io" />
+<img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge" />
 
 # 🚦 AI-Based Intelligent Traffic Management System
 
-**A real-time, AI-powered traffic signal scheduling system** using YOLOv8 for multi-class vehicle detection, combined with intelligent signal scheduling algorithms (FCFS + Round-Robin + Sliding Window + Emergency Priority Queue).
+> **Real-time, AI-powered traffic signal scheduling** using YOLOv8 for multi-class vehicle detection combined with intelligent signal scheduling — FCFS, Round-Robin, Sliding Window, and Emergency Priority Queue — across 4 live lanes simultaneously.
 
 </div>
 
 ---
 
-## 📸 Preview
+## 📸 Live Output Screenshots
 
-| Traffic Control Dashboard | Admin Monitor | AI vs Static |
-|:---:|:---:|:---:|
-| Live 4-lane AI detection frames | District-level monitoring | Performance comparison |
+### Traffic Control Dashboard — AI Mode
+> 4-lane live AI detection with YOLOv8 bounding boxes, signal countdown rings, vehicle type breakdown, and priority scores
+
+![Traffic Control Dashboard](runtimerulers/public/screenshots/traffic_control_dashboard.png)
+
+---
+
+### Admin District Monitor — Performance Metrics
+> Live performance metrics with sparklines, lane breakdown table, CCTV grid, and signal status panel
+
+![Admin Dashboard](runtimerulers/public/screenshots/admin_dashboard.png)
 
 ---
 
 ## 🏗️ System Architecture
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│                    React Frontend                        │
-│  Traffic Dashboard │ Admin Monitor │ AI vs Static       │
-│         http://localhost:5173                           │
-└───────────────────────┬─────────────────────────────────┘
-                        │ Socket.io (real-time)
-┌───────────────────────▼─────────────────────────────────┐
-│              Node.js Signal Engine                       │
-│   FCFS + Round-Robin + Sliding Window + Emergency Queue  │
-│         http://localhost:5000                           │
-└───────────────────────┬─────────────────────────────────┘
-                        │ HTTP POST (detections)
-┌───────────────────────▼─────────────────────────────────┐
-│            Python FastAPI + YOLOv8                       │
-│   Multi-class detection │ Emergency heuristic           │
-│   MJPEG streams │ Sliding window smoothing              │
-│         http://localhost:8000                           │
-└─────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│                     React Frontend (Vite)                    │
+│   Traffic Dashboard │ Admin Monitor │ AI vs Static Compare   │
+│                  http://localhost:5173                       │
+└──────────────────────────┬──────────────────────────────────┘
+                           │  Socket.io (real-time events)
+┌──────────────────────────▼──────────────────────────────────┐
+│              Node.js Signal Engine (Express)                 │
+│  FCFS + Round-Robin + Sliding Window + Emergency Queue       │
+│  Dynamic green time · Starvation prevention · Mode toggle    │
+│                  http://localhost:5000                       │
+└──────────────────────────┬──────────────────────────────────┘
+                           │  HTTP POST /detections (1Hz)
+┌──────────────────────────▼──────────────────────────────────┐
+│           Python FastAPI + YOLOv8 (Ultralytics)             │
+│  Multi-class detection · Emergency heuristic · MJPEG stream  │
+│  Sliding window smoothing · Priority score computation       │
+│                  http://localhost:8000                       │
+└─────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## ✨ Key Features
+## ✨ Feature Highlights
 
-### 🎯 AI Detection (Python + YOLOv8)
-| Vehicle Type | Detection Method |
+### 🎯 AI Vehicle Detection (YOLOv8)
+
+| Vehicle Type | Detection | Priority Weight |
+|---|---|---|
+| 🚗 Car | COCO class 2 | ×2 |
+| 🚛 Truck | COCO class 7 | ×5 |
+| 🚌 Bus | COCO class 5 | ×8 |
+| 🏍 Two-Wheeler / Motorcycle | COCO class 3 | ×1 |
+| 🛺 Autorickshaw | Aspect-ratio heuristic (class 3) | ×2 |
+| 🚲 Bicycle | COCO class 1 | ×1 |
+| 🚶 Person / Pedestrian | COCO class 0 | ×0 |
+| 🚑 Ambulance | Color heuristic (red+blue+white body) | +1000 |
+| 🚒 Fire Brigade | Color heuristic (red dominant) | +800 |
+| 🚓 Police | Color heuristic (blue dominant) | +600 |
+
+### 🧠 Signal Scheduling Algorithms
+
+| Algorithm | Role |
 |---|---|
-| 🚗 Car | COCO class 2 |
-| 🚛 Truck | COCO class 7 |
-| 🚌 Bus | COCO class 5 |
-| 🏍 Motorcycle / Two-Wheeler | COCO class 3 |
-| 🛺 Autorickshaw | Aspect-ratio heuristic on class 3 |
-| 🚲 Bicycle | COCO class 1 |
-| 🚶 Person | COCO class 0 |
-| 🚑 Ambulance | Color + shape heuristic (red+blue+white) |
-| 🚒 Fire Brigade | Color heuristic (red dominant) |
-| 🚓 Police | Color heuristic (blue dominant) |
+| **FCFS** | Highest density lane serves first |
+| **Round-Robin** | Skip counter ensures every lane is served |
+| **Sliding Window (N=10)** | Median of last 10 frames — eliminates detection jitter |
+| **Anti-Starvation** | 60s max wait → 3× priority bonus → forced green |
+| **Dynamic Green Time** | `6 + 2×vehicles`, capped at 35s |
 
-### 🧠 Intelligent Signal Scheduling (Node.js)
-- **FCFS (First Come First Served)** — Highest vehicle density serves first
-- **Round-Robin** — Ensures every lane gets served; skip counter tracked
-- **Sliding Window Smoothing** — Median of last 10 frames for jitter-free counts
-- **Anti-Starvation** — If any lane waits >60s, it gets a 3× priority bonus and forced green
-- **Dynamic Green Time** — `6s + 2s per vehicle`, capped at 35s
-- **Emergency Priority Queue** — Multiple ambulances sorted by confidence; highest served first, preempts on arrival of higher-priority
+### 🚨 Multi-Emergency Vehicle Handling
 
-### 🚨 Emergency Vehicle Handling
-- Detects **multiple simultaneous** emergency vehicles across lanes
-- Serves by **highest confidence** first
-- **30s max green lock** per emergency then auto-releases
-- **Preemption** — switches to more urgent lane if higher-confidence emergency appears
-- **Manual override** via dashboard button
-- Supports: Ambulance, Fire Brigade, Police, Utility
+- **Multiple ambulances simultaneously** — sorted by detection confidence
+- **30s green lock** per emergency vehicle then auto-releases
+- **Preemption** — switches if a higher-confidence emergency arrives on another lane
+- **Manual override** from dashboard
+- Supports: Ambulance · Fire Brigade · Police · Utility
 
-### 📊 Professional Dashboard
-- **Traffic Control** — Live 4-lane AI detection frames + signal rings + vehicle type breakdown
-- **Admin District Monitor** — CCTV grid, performance metrics with sparklines, lane breakdown table
-- **AI vs Static Comparison** — Live intersection SVG, algorithm flow, metrics comparison
+### 📊 Professional Dashboard Pages
+
+| Page | Features |
+|---|---|
+| **Traffic Control** | Live 4-lane AI frames, signal rings, vehicle type chips, priority bars, event log |
+| **Admin District Monitor** | CCTV grid, performance metric cards with sparklines, lane breakdown table, trend badges |
+| **AI vs Static Comparison** | Live intersection SVG, algorithm flow, 5-metric comparison bars, environmental impact |
 
 ---
 
 ## 🛠️ Tech Stack
 
-| Layer | Technology |
-|---|---|
-| **AI Detection** | Python 3.10+, YOLOv8 (Ultralytics), OpenCV |
-| **API Server** | FastAPI, Uvicorn, aiohttp |
-| **Signal Engine** | Node.js, Express, Socket.io |
-| **Frontend** | React 19, Vite, Socket.io-client |
-| **Styling** | Vanilla CSS (inline), Google Fonts (Inter) |
-| **Real-time** | WebSocket via Socket.io |
+| Layer | Technology | Version |
+|---|---|---|
+| AI Object Detection | Ultralytics YOLOv8 | v8.x |
+| Python API | FastAPI + Uvicorn | Latest |
+| Async HTTP | aiohttp | Latest |
+| Computer Vision | OpenCV | 4.x |
+| Signal Engine | Node.js + Express | 18+ |
+| Real-time | Socket.io | v4 |
+| Frontend | React + Vite | 19 / 5 |
+| Fonts | Google Fonts — Inter | — |
 
 ---
 
@@ -104,21 +122,21 @@
 ### Prerequisites
 - Python 3.10+
 - Node.js 18+
-- Git
+- pip, npm
 
-### 1. Clone the Repository
+### 1. Clone
 ```bash
 git clone git@github.com:Shivprasadpravindongapure/AI-Based-Intelligent-Traffic-Managment-System.git
 cd AI-Based-Intelligent-Traffic-Managment-System
 ```
 
-### 2. Setup Python Backend
+### 2. Python Backend Setup
 ```bash
 cd backend/python
 pip install -r requirements.txt
 ```
 
-Create a `.env` file in `backend/python/`:
+Create `backend/python/.env`:
 ```env
 NODE_URL=http://localhost:5000/detections
 YOLO_MODEL_PATH=yolov8n.pt
@@ -131,22 +149,20 @@ SOUTH_VIDEO=../../traffic-system/public/south.mp4
 WEST_VIDEO=../../traffic-system/public/west.mp4
 ```
 
-> ⚠️ **Download YOLOv8 model:** `yolov8n.pt` is excluded from Git (large file). Download it:
+> **YOLOv8 model** auto-downloads on first run. Or pre-download:
 > ```bash
-> # It auto-downloads on first run, or manually:
-> pip install ultralytics
 > python -c "from ultralytics import YOLO; YOLO('yolov8n.pt')"
 > ```
 
-> ⚠️ **Add your traffic videos** as `north.mp4`, `east.mp4`, `south.mp4`, `west.mp4` inside `traffic-system/public/`
+> **Traffic videos** — place your `north.mp4`, `east.mp4`, `south.mp4`, `west.mp4` in `traffic-system/public/`
 
-### 3. Setup Node.js Backend
+### 3. Node.js Backend Setup
 ```bash
 cd backend/node
 npm install
 ```
 
-Create a `.env` file in `backend/node/`:
+Create `backend/node/.env`:
 ```env
 NODE_API_PORT=5000
 PYTHON_API_URL=http://localhost:8000
@@ -155,7 +171,7 @@ STATIC_CYCLE_TIME=30
 YELLOW_TIME=3
 ```
 
-### 4. Setup React Frontend
+### 4. Frontend Setup
 ```bash
 cd traffic-system
 npm install
@@ -163,23 +179,18 @@ npm install
 
 ### 5. Run All Three Servers
 
-Open **3 separate terminals**:
-
 ```bash
-# Terminal 1 — Python AI Backend
-cd backend/python
-python main.py
+# Terminal 1 — Python AI Backend (port 8000)
+cd backend/python && python main.py
 
-# Terminal 2 — Node.js Signal Engine
-cd backend/node
-node server.js
+# Terminal 2 — Node.js Signal Engine (port 5000)
+cd backend/node && node server.js
 
-# Terminal 3 — React Frontend
-cd traffic-system
-npm run dev
+# Terminal 3 — React Frontend (port 5173)
+cd traffic-system && npm run dev
 ```
 
-### 6. Open the Dashboard
+### 6. Open Dashboard
 ```
 http://localhost:5173
 ```
@@ -190,112 +201,120 @@ http://localhost:5173
 
 ```
 AI-Based-Intelligent-Traffic-Managment-System/
+│
 ├── backend/
 │   ├── python/
-│   │   ├── main.py              # YOLOv8 detection + FastAPI server
+│   │   ├── main.py              # YOLOv8 detection + FastAPI endpoints
 │   │   ├── requirements.txt     # Python dependencies
-│   │   └── .env                 # (not in git) config
+│   │   └── .env                 # ⚠ Not in Git — create manually
+│   │
 │   └── node/
-│       ├── server.js            # Signal engine + Socket.io
+│       ├── server.js            # Signal engine + Socket.io + REST API
 │       ├── package.json
-│       └── .env                 # (not in git) config
-└── traffic-system/
-    ├── public/
-    │   └── *.mp4                # (not in git) traffic videos
-    └── src/
-        ├── App.jsx
-        ├── components/
-        │   └── NavigationNew.jsx
-        └── pages/
-            ├── TrafficSimulationNew.jsx   # Main dashboard
-            ├── AdminDashboard.jsx         # District monitor
-            └── ComparisonPage.jsx         # AI vs Static
-```
-
----
-
-## 🔧 Configuration
-
-### Scheduling Modes
-| Mode | Description |
-|---|---|
-| `AI` | Dynamic green time based on live vehicle counts + priority scoring |
-| `STATIC` | Fixed round-robin with configurable cycle time |
-
-Switch modes from the UI toggle or via API:
-```bash
-curl -X POST http://localhost:5000/mode \
-  -H "Content-Type: application/json" \
-  -d '{"mode": "AI"}'
-```
-
-### Emergency Override
-```bash
-curl -X POST http://localhost:5000/emergency-clear
+│       └── .env                 # ⚠ Not in Git — create manually
+│
+├── traffic-system/              # React + Vite frontend
+│   ├── public/
+│   │   └── *.mp4                # ⚠ Not in Git — add your videos locally
+│   └── src/
+│       ├── App.jsx
+│       ├── components/
+│       │   └── NavigationNew.jsx       # Sidebar nav with live status
+│       └── pages/
+│           ├── TrafficSimulationNew.jsx  # Main 4-lane dashboard
+│           ├── AdminDashboard.jsx        # District monitor + metrics
+│           └── ComparisonPage.jsx        # AI vs Static analysis
+│
+├── runtimerulers/
+│   └── public/
+│       └── screenshots/
+│           ├── traffic_control_dashboard.png   # Traffic Control page
+│           └── admin_dashboard.png             # Admin Monitor page
+│
+├── README.md
+└── .gitignore
 ```
 
 ---
 
 ## 📡 API Reference
 
-### Python Backend (`localhost:8000`)
-| Endpoint | Description |
-|---|---|
-| `GET /` | System info |
-| `GET /health` | Health check |
-| `GET /detections` | Latest detection data for all lanes |
-| `GET /stats` | Aggregated statistics |
-| `GET /frame/{lane}` | Latest annotated JPEG frame |
-| `GET /stream/{lane}` | MJPEG live stream |
+### Python Backend — `http://localhost:8000`
 
-### Node.js Backend (`localhost:5000`)
-| Endpoint | Description |
-|---|---|
-| `GET /status` | Full system state |
-| `GET /history` | Signal change history |
-| `GET /analytics` | Combined analytics |
-| `POST /mode` | Switch AI ↔ Static |
-| `POST /detections` | Receive data from Python |
-| `POST /emergency-clear` | Manually clear emergency |
-| `POST /force-lane` | Force green on specific lane |
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/` | System info + features list |
+| GET | `/health` | Health check + model status |
+| GET | `/detections` | Raw detection data for all 4 lanes |
+| GET | `/stats` | Aggregated statistics + emergency status |
+| GET | `/frame/{lane}` | Latest annotated JPEG (north/east/south/west) |
+| GET | `/stream/{lane}` | MJPEG live stream for browser `<img>` |
+
+### Node.js Backend — `http://localhost:5000`
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/status` | Full system state + engine internals |
+| GET | `/history` | Signal change + emergency event history |
+| GET | `/analytics` | Combined Node + Python analytics |
+| POST | `/mode` | Switch `AI` ↔ `STATIC` mode |
+| POST | `/detections` | Receive detection payload from Python |
+| POST | `/static-config` | Update cycle/yellow time |
+| POST | `/emergency-clear` | Manually clear active emergency |
+| POST | `/force-lane` | Force green on specific lane |
 
 ---
 
-## 🧪 Algorithm Details
+## 🔢 Algorithm Details
 
-### Priority Scoring Formula
+### Priority Score Formula
 ```
-score = vehicle_count × 10
-      + wait_time_bonus (max 30, ×3 near starvation)
-      + consecutive_skip_bonus (×5 per skip)
-      + python_ai_score × 0.5
-      + Bus×8 + Truck×5 + Autorickshaw×2
-      + (Ambulance detected → +1000)
+score = (vehicle_count × 10)
+      + wait_time_bonus          [max 30s, ×3 multiplier near 60s starvation]
+      + (consecutive_skips × 5)
+      + (python_priority_score × 0.5)
+      + (Bus × 8) + (Truck × 5) + (Autorickshaw × 2)
+      + (Emergency detected → +1000)
 ```
 
 ### Dynamic Green Time
 ```
-green_time = clamp(6 + vehicles × 2, min=6, max=35)
-           + 3s if vehicles ≥ 10
-           + 2s if priority_score ≥ 50
-           + 3s if Bus or Truck present
+green_time = clamp(6 + vehicles × 2,  min=6,  max=35)
+           + 3s  if vehicles ≥ 10
+           + 2s  if priority_score ≥ 50
+           + 3s  if Bus or Truck present in lane
+```
+
+### Emergency Handling Flow
+```
+Emergency detected
+      │
+      ▼
+Build queue (sorted by confidence desc)
+      │
+      ├── Same lane still active? → continue (max 30s)
+      │
+      ├── Higher-confidence on different lane? → preempt & switch
+      │
+      └── Emergency cleared? → YELLOW (2s) → resume normal scheduling
 ```
 
 ---
 
 ## 👨‍💻 Author
 
-**Shivprasad Pravin Dongapure**  
+**Shivprasad Pravin Dongapure**
+
 [![GitHub](https://img.shields.io/badge/GitHub-Shivprasadpravindongapure-black?style=flat&logo=github)](https://github.com/Shivprasadpravindongapure)
 
 ---
 
 ## 📄 License
 
-This project is licensed under the MIT License.
+This project is licensed under the **MIT License** — free to use, modify, and distribute.
 
 ---
 
 <div align="center">
-  <b>Built for smart cities · Powered by AI · Real-time traffic intelligence</b>
+  <b>🚦 Built for Smart Cities · Powered by AI · Real-Time Traffic Intelligence 🚦</b>
 </div>
