@@ -1,8 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
-import io from 'socket.io-client';
-
-const socket = io('http://localhost:5000');
+import { socket, acquireSocket, releaseSocket } from '../socket';
 
 const NAV_ITEMS = [
   {
@@ -54,18 +52,27 @@ export default function Navigation() {
   }, []);
 
   useEffect(() => {
-    // Eagerly mark as connected if socket is already up
-    if (socket.connected) setConnected(true);
+    const s = acquireSocket();
+    if (s.connected) setConnected(true);
 
-    socket.on('connect',    () => setConnected(true));
-    socket.on('disconnect', () => setConnected(false));
-    socket.on('state_update', (d) => {
+    const onConnect = () => setConnected(true);
+    const onDisconnect = () => setConnected(false);
+    const onStateUpdate = (d) => {
       setConnected(true);   // any data proves we're live
       setEmergency(d.emergency || false);
-      const t = ['north','east','south','west'].reduce((s,l) => s + (d[l]?.vehicles||0), 0);
+      const t = ['north','east','south','west'].reduce((sum, l) => sum + (d[l]?.vehicles||0), 0);
       setTotalVeh(t);
-    });
-    return () => { socket.off('connect'); socket.off('disconnect'); socket.off('state_update'); };
+    };
+
+    s.on('connect', onConnect);
+    s.on('disconnect', onDisconnect);
+    s.on('state_update', onStateUpdate);
+    return () => {
+      s.off('connect', onConnect);
+      s.off('disconnect', onDisconnect);
+      s.off('state_update', onStateUpdate);
+      releaseSocket();
+    };
   }, []);
 
   return (

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import io from 'socket.io-client';
+import { acquireSocket, releaseSocket } from '../socket';
 
 const LANES     = ['north','east','south','west'];
 const SIG_COLOR = { GREEN:'#22c55e', YELLOW:'#fbbf24', RED:'#ef4444' };
@@ -217,8 +217,8 @@ export default function ComparisonPage() {
   });
 
   useEffect(() => {
-    const s = io('http://localhost:5000');
-    s.on('state_update', (d) => {
+    const s = acquireSocket();
+    const onStateUpdate = (d) => {
       setMode(d.mode || 'AI');
       const active = LANES.find(l=>d[l]?.signal==='GREEN') || 'north';
       setActiveLane(active);
@@ -241,8 +241,12 @@ export default function ComparisonPage() {
                 fuel:80, emResponse:99, satisfaction:Math.min(96,72+total*0.4) },
         stat: { avgWait:46, throughput:61, fuel:55, emResponse:28, satisfaction:63 },
       });
-    });
-    return () => s.close();
+    };
+    s.on('state_update', onStateUpdate);
+    return () => {
+      s.off('state_update', onStateUpdate);
+      releaseSocket();
+    };
   }, []);
 
   const imp = {

@@ -24,13 +24,15 @@ const NODE_PORT     = parseInt(process.env.NODE_API_PORT)     || 5000;
 // Fairness / starvation prevention
 const MAX_WAIT_THRESHOLD = 60;   // seconds before starvation override
 const STARVATION_MUL    = 3;     // bonus multiplier near starvation
+const DETECTION_STALE_MS = parseInt(process.env.DETECTION_STALE_MS) || 5000;
 
 // ─── Live detection data (from Python) ────────────────────────────────────────
 let detections = {};
 for (const l of LANES) {
   detections[l] = {
     vehicles: 0, smoothed_vehicles: 0, ambulance: false,
-    ambulances: [], confidence: 0, vehicle_types: {}, priority_score: 0
+    ambulances: [], confidence: 0, vehicle_types: {}, priority_score: 0,
+    lastUpdated: 0, stale: false,
   };
 }
 
@@ -153,7 +155,7 @@ function handleAiMode() {
   // Re-build emergency queue from current detections
   const freshQueue = newEmergencies.map(l => ({
     lane:        l,
-    conf:        detections[l].confidence || 0.9,
+    conf:        detections[l].confidence ?? 0,
     type:        detections[l].ambulances?.[0]?.type || 'ambulance',
     allAmbuls:   detections[l].ambulances || [],
     detectedAt:  Date.now(),
@@ -286,6 +288,8 @@ function handleAiMode() {
     if (vTypes['Truck'])        score += vTypes['Truck']        * 5;
     if (vTypes['Autorickshaw']) score += vTypes['Autorickshaw'] * 2;
     if (vTypes['Ambulance'])    score += vTypes['Ambulance']    * 500;
+    if (vTypes['Fire Brigade']) score += vTypes['Fire Brigade'] * 400;
+    if (vTypes['Police'])       score += vTypes['Police']       * 300;
 
     laneScores.push({
       lane: l, vehicles: vCount, rawVehicles: rawCount,
@@ -417,8 +421,30 @@ function recordHistory() {
   });
 }
 
+// ─── Expire stale detections if Python stops syncing ──────────────────────────
+function expireStaleDetections(now = Date.now(), maxAgeMs = DETECTION_STALE_MS) {
+  for (const l of LANES) {
+    const det = detections[l];
+    if (det.lastUpdated > 0 && now - det.lastUpdated > maxAgeMs) {
+      if (!det.stale) {
+        console.warn(`[STALE] ${l.toUpperCase()} detections expired (>${maxAgeMs}ms without Python sync)`);
+      }
+      det.vehicles = 0;
+      det.smoothed_vehicles = 0;
+      det.ambulance = false;
+      det.ambulances = [];
+      det.confidence = 0;
+      det.vehicle_types = {};
+      det.priority_score = 0;
+      det.stale = true;
+    }
+  }
+}
+
 // ─── Main 1-second tick ───────────────────────────────────────────────────────
-setInterval(() => {
+function runTick() {
+  expireStaleDetections();
+
   if (systemState.mode === 'STATIC') {
     handleStaticMode();
   } else {
@@ -440,8 +466,9 @@ setInterval(() => {
     staticConfig:  staticConfig,
     priorityScores: engine.priorityScores,
     activeLane:    engine.activeLane,
+    staleLanes:    LANES.filter(l => detections[l].stale),
   });
-}, 1000);
+}
 
 // ─── Helper ───────────────────────────────────────────────────────────────────
 function getNextLane(current) {
@@ -497,17 +524,21 @@ app.get('/analytics', async (req, res) => {
 // Python pushes detections here
 app.post('/detections', (req, res) => {
   const { detections: d } = req.body || {};
-  if (d) {
-    for (const l of LANES) {
-      if (!d[l]) continue;
-      detections[l].vehicles          = d[l].vehicles          ?? detections[l].vehicles;
-      detections[l].smoothed_vehicles = d[l].smoothed_vehicles ?? detections[l].smoothed_vehicles;
-      detections[l].ambulance         = d[l].ambulance         ?? detections[l].ambulance;
-      detections[l].ambulances        = d[l].ambulances        ?? detections[l].ambulances;
-      detections[l].confidence        = d[l].ambulance_conf    ?? detections[l].confidence;
-      detections[l].vehicle_types     = d[l].vehicle_types     ?? detections[l].vehicle_types;
-      detections[l].priority_score    = d[l].priority_score    ?? detections[l].priority_score;
-    }
+  if (!d || typeof d !== 'object') {
+    return res.status(400).json({ success: false, error: 'Missing detections payload' });
+  }
+  const now = Date.now();
+  for (const l of LANES) {
+    if (!d[l] || typeof d[l] !== 'object') continue;
+    detections[l].vehicles          = Number(d[l].vehicles)          || 0;
+    detections[l].smoothed_vehicles = Number(d[l].smoothed_vehicles ?? d[l].vehicles) || 0;
+    detections[l].ambulance         = Boolean(d[l].ambulance);
+    detections[l].ambulances        = Array.isArray(d[l].ambulances) ? d[l].ambulances : [];
+    detections[l].confidence        = Number(d[l].ambulance_conf)    || 0;
+    detections[l].vehicle_types     = d[l].vehicle_types && typeof d[l].vehicle_types === 'object' ? d[l].vehicle_types : {};
+    detections[l].priority_score    = Number(d[l].priority_score)    || 0;
+    detections[l].lastUpdated       = now;
+    detections[l].stale             = false;
   }
   res.json({ success: true });
 });
@@ -555,8 +586,24 @@ app.post('/force-lane', (req, res) => {
   res.json({ success: true, lane });
 });
 
-server.listen(NODE_PORT, () => {
-  console.log(`\n🚦 Traffic Control Node  →  http://localhost:${NODE_PORT}`);
-  console.log(`   Mode: ${DEFAULT_MODE}  |  StaticCycle: ${STATIC_CYCLE}s  |  Yellow: ${YELLOW_TIME}s`);
-  console.log(`   Python AI Backend: ${PYTHON_URL}\n`);
-});
+if (require.main === module) {
+  setInterval(runTick, 1000);
+  server.listen(NODE_PORT, () => {
+    console.log(`\n🚦 Traffic Control Node  →  http://localhost:${NODE_PORT}`);
+    console.log(`   Mode: ${DEFAULT_MODE}  |  StaticCycle: ${STATIC_CYCLE}s  |  Yellow: ${YELLOW_TIME}s`);
+    console.log(`   Python AI Backend: ${PYTHON_URL}\n`);
+  });
+}
+
+module.exports = {
+  app,
+  server,
+  detections,
+  engine,
+  systemState,
+  handleAiMode,
+  handleStaticMode,
+  expireStaleDetections,
+  updateExternalState,
+  runTick,
+};
