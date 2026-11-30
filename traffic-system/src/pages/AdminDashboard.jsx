@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import io from 'socket.io-client';
+import { acquireSocket, releaseSocket } from '../socket';
 
 const LANES = ['north', 'east', 'south', 'west'];
 const SIG_COLOR = { GREEN: '#22c55e', YELLOW: '#fbbf24', RED: '#ef4444' };
@@ -259,10 +259,10 @@ export default function AdminDashboard() {
   }, []);
 
   useEffect(() => {
-    const s = io('http://localhost:5000');
+    const s = acquireSocket();
     socketRef.current = s;
 
-    s.on('state_update', (d) => {
+    const onStateUpdate = (d) => {
       setLiveData(d);
       const total       = LANES.reduce((acc,l) => acc+(d[l]?.vehicles||0), 0);
       const aiDec       = d.stats?.aiDecisions       || 0;
@@ -314,26 +314,39 @@ export default function AdminDashboard() {
           ]);
         }
       }
-    });
+    };
+    s.on('state_update', onStateUpdate);
 
-    return () => s.close();
+    return () => {
+      s.off('state_update', onStateUpdate);
+      releaseSocket();
+    };
   }, []);
 
   // Fetch AI frames
   useEffect(() => {
+    let cancelled = false;
     const urls = {};
     const fetch_f = async (lane) => {
       try {
         const res = await fetch(`http://localhost:8000/frame/${lane}`);
-        if (!res.ok) return;
+        if (!res.ok || cancelled) return;
         const url = URL.createObjectURL(await res.blob());
+        if (cancelled) {
+          URL.revokeObjectURL(url);
+          return;
+        }
         if (urls[lane]) URL.revokeObjectURL(urls[lane]);
         urls[lane] = url;
         setFrames(p => ({...p, [lane]: url}));
       } catch {}
     };
-    const iv = setInterval(() => LANES.forEach(l => fetch_f(l)), 300);
-    return () => { clearInterval(iv); Object.values(urls).forEach(u=>u&&URL.revokeObjectURL(u)); };
+    const iv = setInterval(() => LANES.forEach(l => fetch_f(l)), 250);
+    return () => {
+      cancelled = true;
+      clearInterval(iv);
+      Object.values(urls).forEach(u => u && URL.revokeObjectURL(u));
+    };
   }, []);
 
   const junc    = JUNCTIONS.find(j=>j.id===selJ);

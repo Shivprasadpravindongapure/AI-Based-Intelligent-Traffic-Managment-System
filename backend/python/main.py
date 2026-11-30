@@ -6,6 +6,7 @@ import numpy as np
 import asyncio
 import aiohttp
 from pathlib import Path
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, JSONResponse, StreamingResponse
@@ -16,15 +17,6 @@ from concurrent.futures import ThreadPoolExecutor
 from collections import deque
 
 load_dotenv()
-
-app = FastAPI()
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"]
-)
 
 # ─── Configuration ───────────────────────────────────────────────────────────
 NODE_URL              = os.getenv("NODE_URL", "http://localhost:5000/detections")
@@ -183,7 +175,7 @@ def calculate_priority_score(vehicle_types: dict, has_emergency: bool) -> int:
     """Weighted priority score for a lane."""
     score = 1000 if has_emergency else 0
     weights = {
-        "Ambulance":    500, "Fire_Brigade": 400, "Police":       300,
+        "Ambulance":    500, "Fire_Brigade": 400, "Fire Brigade": 400, "Police": 300,
         "Bus":          8,   "Truck":         5,  "Car":           2,
         "Autorickshaw": 2,   "Two-Wheeler":   1,  "Motorcycle":    1,
         "Bicycle":      1,   "Person":        0,
@@ -208,7 +200,7 @@ def process_frame(frame, lane_id: str):
 
     if yolo_model is not None:
         try:
-            results = yolo_model(frame, verbose=False, conf=CONFIDENCE_THRESHOLD)
+            results = yolo_model(frame, imgsz=480, verbose=False, conf=CONFIDENCE_THRESHOLD)
         except Exception as exc:
             print(f"[{lane_id}] YOLO error: {exc}")
             results = []
@@ -331,70 +323,72 @@ async def process_camera_async(lane_id: str, video_path: str):
         print(f"[{lane_id.upper()}] ⚠ Video error: {exc} — using blank feed")
         cap = None
 
-    frame_idx        = 0
-    last_proc_time   = 0.0
-    loop             = asyncio.get_event_loop()
-    executor         = ThreadPoolExecutor(max_workers=2)
-    MIN_PROC_INTERVAL = 0.1   # max ~10 fps inference
+    last_proc_time    = 0.0
+    loop              = asyncio.get_running_loop()
+    executor          = ThreadPoolExecutor(max_workers=1)
+    MIN_PROC_INTERVAL = 0.03   # up to ~30 fps when inference keeps up
 
-    while True:
-        if cap:
-            ret, frame = cap.read()
-            if not ret:
-                cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                await asyncio.sleep(0.01)
-                continue
-        else:
-            await asyncio.sleep(0.033)
-            frame = np.zeros((480, 640, 3), dtype=np.uint8)
-            cv2.putText(frame, f"{lane_id.upper()} — NO FEED",
-                        (140, 240), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (120, 120, 120), 2)
+    try:
+        while True:
+            if cap:
+                ret, frame = cap.read()
+                if not ret:
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    await asyncio.sleep(0.01)
+                    continue
+            else:
+                await asyncio.sleep(0.033)
+                frame = np.zeros((480, 640, 3), dtype=np.uint8)
+                cv2.putText(frame, f"{lane_id.upper()} — NO FEED",
+                            (140, 240), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (120, 120, 120), 2)
 
-        frame_idx += 1
-        now = time.time()
-
-        if now - last_proc_time < MIN_PROC_INTERVAL:
-            if frame_idx % 3 != 0:
+            now = time.time()
+            if now - last_proc_time < MIN_PROC_INTERVAL:
                 await asyncio.sleep(0.005)
                 continue
 
-        detection_result, annotated_frame = await loop.run_in_executor(
-            executor, process_frame, frame, lane_id
-        )
-        last_proc_time = time.time()
+            detection_result, annotated_frame = await loop.run_in_executor(
+                executor, process_frame, frame, lane_id
+            )
+            last_proc_time = time.time()
 
-        with stats_lock:
-            # ── Sliding window update ────────────────────────────────────
-            slide_win_counts[lane_id].append(detection_result["vehicles"])
-            slide_win_types[lane_id].append(detection_result["vehicle_types"])
+            with stats_lock:
+                # ── Sliding window update ────────────────────────────────────
+                slide_win_counts[lane_id].append(detection_result["vehicles"])
+                slide_win_types[lane_id].append(detection_result["vehicle_types"])
 
-            # Smoothed vehicle count (median over window)
-            counts  = list(slide_win_counts[lane_id])
-            smoothed = int(sorted(counts)[len(counts) // 2]) if counts else 0
+                # Smoothed vehicle count (median over window)
+                counts   = list(slide_win_counts[lane_id])
+                smoothed = int(sorted(counts)[len(counts) // 2]) if counts else 0
 
-            # Aggregate vehicle type counts over the window
-            agg_types: dict = {}
-            for td in slide_win_types[lane_id]:
-                for vt, cnt in td.items():
-                    agg_types[vt] = agg_types.get(vt, 0) + cnt
-            # Average across window
-            win_len = len(slide_win_types[lane_id])
-            agg_types = {k: max(1, round(v / win_len)) for k, v in agg_types.items()}
+                # Aggregate vehicle type counts over the window
+                agg_types: dict = {}
+                for td in slide_win_types[lane_id]:
+                    for vt, cnt in td.items():
+                        agg_types[vt] = agg_types.get(vt, 0) + cnt
+                # Average across window
+                win_len = len(slide_win_types[lane_id])
+                agg_types = {k: max(1, round(v / win_len)) for k, v in agg_types.items()}
 
-            latest_detections[lane_id] = {
-                **detection_result,
-                "smoothed_vehicles": smoothed,
-                "agg_vehicle_types": agg_types,   # stable type counts
-                "timestamp": time.time(),
-            }
-            detection_frames[lane_id] = annotated_frame
+                latest_detections[lane_id] = {
+                    **detection_result,
+                    "smoothed_vehicles": smoothed,
+                    "agg_vehicle_types": agg_types,   # stable type counts
+                    "timestamp": time.time(),
+                }
+                detection_frames[lane_id] = annotated_frame
 
-        await asyncio.sleep(0.01)
+            await asyncio.sleep(0.005)
+    finally:
+        if cap is not None:
+            cap.release()
+        executor.shutdown(wait=False)
 
 
 # ─── Sync to Node.js ─────────────────────────────────────────────────────────
 
 async def sync_to_node_async():
+    consecutive_errors = 0
     async with aiohttp.ClientSession() as session:
         while True:
             await asyncio.sleep(1)
@@ -407,6 +401,9 @@ async def sync_to_node_async():
                     timeout=aiohttp.ClientTimeout(total=2)
                 ) as resp:
                     if resp.status == 200:
+                        if consecutive_errors > 0:
+                            print(f"✅ Node sync recovered after {consecutive_errors} failed attempt(s)")
+                            consecutive_errors = 0
                         d = latest_detections
                         ems = [l for l in LANES if d[l].get("ambulance")]
                         print(
@@ -414,8 +411,48 @@ async def sync_to_node_async():
                             f"S:{d['south']['vehicles']} W:{d['west']['vehicles']} "
                             f"| Emerg:{ems if ems else 'None'}"
                         )
-            except Exception:
-                pass     # Node not ready yet — silent retry
+                    else:
+                        consecutive_errors += 1
+                        if consecutive_errors == 1 or consecutive_errors % 10 == 0:
+                            print(f"⚠ Node sync HTTP {resp.status} (attempt #{consecutive_errors})")
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                consecutive_errors += 1
+                if consecutive_errors == 1 or consecutive_errors % 10 == 0:
+                    print(f"⚠ Node sync failed ({type(exc).__name__}: {exc}) [attempt #{consecutive_errors}]")
+
+
+# ─── FastAPI Lifespan & App ───────────────────────────────────────────────────
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    tasks = [
+        asyncio.create_task(process_camera_async(lane, VIDEO_PATHS[lane]))
+        for lane in LANES
+    ]
+    tasks.append(asyncio.create_task(sync_to_node_async()))
+
+    print(f"\n🚦 AI Detection API  →  http://0.0.0.0:{PYTHON_API_PORT}")
+    print("   Vehicles: Person|Bicycle|Car|Motorcycle|Bus|Truck")
+    print("   Heuristic: Autorickshaw|Two-Wheeler|Ambulance|Fire Brigade|Police\n")
+
+    try:
+        yield
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+app = FastAPI(lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 # ─── FastAPI Endpoints ────────────────────────────────────────────────────────
@@ -510,19 +547,5 @@ async def stream_lane(lane_id: str):
 
 # ─── Entry point ─────────────────────────────────────────────────────────────
 
-async def main():
-    for lane in LANES:
-        asyncio.create_task(process_camera_async(lane, VIDEO_PATHS[lane]))
-    asyncio.create_task(sync_to_node_async())
-
-    print(f"\n🚦 AI Detection API  →  http://0.0.0.0:{PYTHON_API_PORT}")
-    print(f"   Vehicles: Person|Bicycle|Car|Motorcycle|Bus|Truck")
-    print(f"   Heuristic: Autorickshaw|Two-Wheeler|Ambulance|Fire Brigade|Police\n")
-
-    config = uvicorn.Config(app, host="0.0.0.0", port=PYTHON_API_PORT, log_level="warning")
-    server = uvicorn.Server(config)
-    await server.serve()
-
-
 if __name__ == "__main__":
-    asyncio.run(main())
+    uvicorn.run(app, host="0.0.0.0", port=PYTHON_API_PORT, log_level="warning")

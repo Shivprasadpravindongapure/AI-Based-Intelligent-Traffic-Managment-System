@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import io from 'socket.io-client';
+import { socket, acquireSocket, releaseSocket } from '../socket';
 
-const socket = io('http://localhost:5000');
 const LANES  = ['north', 'east', 'south', 'west'];
 
 const LANE_META = {
@@ -24,7 +23,7 @@ const SIG_COLOR = { GREEN: '#22c55e', YELLOW: '#fbbf24', RED: '#ef4444' };
 // ─── Circular countdown ring component ───────────────────────────────────────
 function SignalRing({ signal, timer, size = 52 }) {
   const color   = SIG_COLOR[signal] || '#6b7280';
-  const maxTime = signal === 'GREEN' ? 30 : signal === 'YELLOW' ? 4 : 1;
+  const maxTime = signal === 'GREEN' ? Math.max(35, timer) : signal === 'YELLOW' ? 4 : 1;
   const pct     = signal === 'RED' ? 0 : Math.min(timer / maxTime, 1);
   const r       = (size - 8) / 2;
   const circ    = 2 * Math.PI * r;
@@ -216,14 +215,12 @@ export default function TrafficSimulation() {
 
   // ── Socket ──────────────────────────────────────────────────────────────────
   useEffect(() => {
-    // Handle case where socket was already connected before this effect ran
-    if (socket.connected) setConnected(true);
+    const s = acquireSocket();
+    if (s.connected) setConnected(true);
 
-    socket.on('connect',    () => { setConnected(true);  addLog('Connected to control server', 'success'); });
-    socket.on('disconnect', () => { setConnected(false); addLog('Lost connection to server', 'error'); });
-
-    socket.on('state_update', (d) => {
-      // Any state_update proves the socket is alive
+    const onConnect = () => { setConnected(true); addLog('Connected to control server', 'success'); };
+    const onDisconnect = () => { setConnected(false); addLog('Lost connection to server', 'error'); };
+    const onStateUpdate = (d) => {
       setConnected(true);
       setData(d);
 
@@ -242,21 +239,35 @@ export default function TrafficSimulation() {
         addLog(`Signal → ${nowGreen.toUpperCase()} GREEN (${d[nowGreen]?.time}s)`, 'info');
       }
       prevDataRef.current = d;
-    });
+    };
 
-    return () => { socket.off('connect'); socket.off('disconnect'); socket.off('state_update'); };
+    s.on('connect', onConnect);
+    s.on('disconnect', onDisconnect);
+    s.on('state_update', onStateUpdate);
+
+    return () => {
+      s.off('connect', onConnect);
+      s.off('disconnect', onDisconnect);
+      s.off('state_update', onStateUpdate);
+      releaseSocket();
+    };
   }, [addLog]);
 
   // ── Fetch AI detection frames every 200ms ───────────────────────────────────
   useEffect(() => {
+    let cancelled = false;
     const objUrls = { north: null, east: null, south: null, west: null };
 
     const fetch_frame = async (lane) => {
       try {
         const res  = await fetch(`http://localhost:8000/frame/${lane}`);
-        if (!res.ok) return;
+        if (!res.ok || cancelled) return;
         const blob = await res.blob();
         const url  = URL.createObjectURL(blob);
+        if (cancelled) {
+          URL.revokeObjectURL(url);
+          return;
+        }
         if (objUrls[lane]) URL.revokeObjectURL(objUrls[lane]);
         objUrls[lane] = url;
         setFrames(prev => ({ ...prev, [lane]: url }));
@@ -265,9 +276,10 @@ export default function TrafficSimulation() {
 
     const interval = setInterval(() => {
       LANES.forEach(l => fetch_frame(l));
-    }, 250);
+    }, 200);
 
     return () => {
+      cancelled = true;
       clearInterval(interval);
       Object.values(objUrls).forEach(u => u && URL.revokeObjectURL(u));
     };
